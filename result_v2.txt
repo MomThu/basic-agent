@@ -1,0 +1,51 @@
+case_01 {'error': 'no answer within the step limit'} {'component': 'checkout', 'reason': 'CPU fault', 'time': '02:51'}
+case_02 {'component': 'payment', 'reason': 'memory fault', 'time': '02:06'} {'component': 'db', 'reason': 'CPU fault', 'time': '02:46'}
+case_03 {'component': 'db', 'reason': 'network delay', 'time': '01:11'} {'component': 'db', 'reason': 'network delay', 'time': '01:10'}
+case_04 {'component': 'db', 'reason': 'memory fault', 'time': '02:11'} {'component': 'payment', 'reason': 'memory fault', 'time': '02:55'}
+[
+  {
+    "error": {
+      "code": 429,
+      "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15, model: gemini-3.5-flash-lite, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 15.632624495s.",
+      "status": "RESOURCE_EXHAUSTED",
+      "details": [
+        {
+          "@type": "type.googleapis.com/google.rpc.Help",
+          "links": [
+            {
+              "description": "Learn more about Gemini API quotas",
+              "url": "https://aistudio.google.com/docs/rate-limits"
+            }
+          ]
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          "violations": [
+            {
+              "description": "Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.",
+              "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+              "quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
+              "quotaDimensions": {
+                "location": "global",
+                "model": "gemini-3.5-flash-lite"
+              },
+              "quotaValue": "15"
+            }
+          ]
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.RetryInfo",
+          "retryDelay": "15s"
+        }
+      ]
+    }
+  }
+]
+case_05 {'component': 'db', 'reason': 'memory fault', 'time': '01:52'} {'component': 'catalog', 'reason': 'network delay', 'time': '02:47'}
+case_06 {'component': 'checkout', 'reason': 'memory fault', 'time': '01:24'} {'component': 'checkout', 'reason': 'memory fault', 'time': '01:20'}
+case_07 {'component': 'db', 'reason': 'memory fault', 'time': '02:20'} {'component': 'db', 'reason': 'memory fault', 'time': '02:16'}
+case_08 {'error': 'no answer within the step limit'} {'component': 'catalog', 'reason': 'CPU fault', 'time': '04:51'}
+case_09 {'component': 'payment', 'reason': 'network delay', 'time': '00:42'} {'component': 'payment', 'reason': 'network delay', 'time': '03:10'}
+case_10 {'component': 'frontend', 'reason': 'memory fault', 'time': '02:38'} {'component': 'frontend', 'reason': 'memory fault', 'time': '02:55'}
+case_11 {'component': 'frontend', 'reason': 'CPU fault', 'time': '04:00'} {'component': 'frontend', 'reason': 'CPU fault', 'time': '04:00'}
+case_12 {'component': 'catalog', 'reason': 'memory fault', 'time': '02:55'} {'component': 'catalog', 'reason': 'memory fault', 'time': '03:55'}

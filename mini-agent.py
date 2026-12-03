@@ -25,7 +25,7 @@ client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/opena
 MODEL = "gemini-3.5-flash-lite"         # LLM 1: the agent
 CODER_MODEL = "gemini-3.5-flash-lite"   # LLM 2: writes pandas code for query_data
 
-LOG_FILE = open("log_v2.txt", "a")
+LOG_FILE = open("log_hard_v2.txt", "a")
 
 def log(text):
     LOG_FILE.write(text + "\n")
@@ -43,7 +43,7 @@ def chat(model, messages):
         raise
 
 # 2. Tools: plain Python functions that read the data of the current case
-DATA_DIR = "data"
+DATA_DIR = "data_hard"
 DF = None  # metrics of the current case, set by load_case()
 
 # load the data of the current case into the global DF variable
@@ -60,7 +60,7 @@ def list_components():
 
 CODER_SYSTEM = """You write Python (pandas) code to answer a question about monitoring data.
 A DataFrame named DF is already loaded. Its columns are exactly: "time", "service", "cpu", "memory", "latency".
-- time: "HH:MM" string, one row per service per minute from 00:00 to 00:59 (sorted by time)
+- time: "HH:MM" string, one row per service per minute from {start} to {end} (sorted by time)
 - service: frontend, checkout, payment, catalog, db
 - cpu and memory are percentages, latency is in milliseconds; all have some random noise
 First rows of DF:
@@ -69,20 +69,17 @@ pandas is imported as pd and numpy as np.
 Rules:
 - Put the answer in a variable named result (a number, string, Series or small DataFrame of at most 20 rows).
 - For times, use the values of the "time" column, never the row index.
-- Find when a change starts from the data, separately for each service; never split the hour at a fixed minute.
+- Find when a change starts from the data, separately for each service; never split the period at a fixed minute.
 - Do not print, plot, read or write files.
 - Rows of different services are mixed. Always group by service first (DF.groupby("service")) before diff, shift or mean.
 - Never return the raw rows. Return a summary: at most one row per service and KPI.
-- When asked whether or when a KPI changes, compute for each service and KPI:
-  the minute with the biggest jump (diff within the service), the average before and after that minute,
-  and the change in percent. Report service, kpi, start_time, average_before, average_after, change_percent.
-  A short spike shows a big jump but almost no change in the averages.
 Reply with only one Python code block."""
 
 
 def query_data(question):
     """LLM 2 writes pandas code for the question; the code runs on DF; the agent gets the result table."""
-    system = CODER_SYSTEM.replace("{head}", DF.head(5).to_string(index=False))
+    system = (CODER_SYSTEM.replace("{head}", DF.head(5).to_string(index=False))
+                           .replace("{start}", DF["time"].min()).replace("{end}", DF["time"].max()))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
     error = ""
     for attempt in range(2):                              # one retry if the code fails
@@ -134,7 +131,7 @@ Reply with ONE JSON object each turn:
 When you know the answer:
 {"thought": "...", "action": "final_answer", "args": {"component": "...", "reason": "...", "time": "HH:MM"}}"""
 
-QUESTION = ("Between 00:00 and 01:00 one failure happened. "
+QUESTION = ("Between 00:00 and 06:00 one failure happened. "
             "Find the root cause component, the reason and the time it started.")
 
 def run(question, max_steps=20):
@@ -196,9 +193,9 @@ def run(question, max_steps=20):
 
 if __name__ == "__main__":
     truth = json.load(open(os.path.join(DATA_DIR, "truth.json")))
-    # for case_id in sorted(truth):          # e.g. sorted(truth)[7:] to start from case_08
-    #     log(f"=== {case_id} ===")
-    #     load_case(case_id)
-    #     print(case_id, run(QUESTION), truth[case_id], flush=True)
-    load_case("case_01")             
-    print(run(QUESTION), truth["case_01"], flush=True)
+    for case_id in sorted(truth)[12:]:          # e.g. sorted(truth)[7:] to start from case_08
+        log(f"=== {case_id} ===")
+        load_case(case_id)
+        print(case_id, run(QUESTION), truth[case_id], flush=True)
+    # load_case("case_01")             
+    # print(run(QUESTION), truth["case_01"], flush=True)
