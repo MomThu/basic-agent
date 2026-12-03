@@ -14,12 +14,33 @@ import sys
 import pandas as pd
 import numpy as np
 
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 
-# 1. model (Ollama)
-client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")  
-MODEL = "qwen2.5:7b"
-CODER_MODEL = "qwen2.5-coder:7b"  # LLM 2: writes pandas code for query_data
+from dotenv import load_dotenv
+load_dotenv()
+
+# 1. model (Gemini, OpenAI-compatible endpoint)
+client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                api_key=os.environ["GEMINI_API_KEY"])
+MODEL = "gemini-3.5-flash-lite"         # LLM 1: the agent
+CODER_MODEL = "gemini-3.5-flash-lite"   # LLM 2: writes pandas code for query_data
+
+LOG_FILE = open("log_v2.txt", "a")
+
+def log(text):
+    LOG_FILE.write(text + "\n")
+    LOG_FILE.flush()
+
+def chat(model, messages):
+    """Call the model and return the reply text ("" if the model returns None)."""
+    try:
+        return client.chat.completions.create(
+            model=model, messages=messages, temperature=0).choices[0].message.content or ""
+    except RateLimitError as e:
+        # 429: print the details (quotaId says PerMinute or PerDay, retryDelay says how long to wait)
+        print(json.dumps(e.body, indent=2), file=sys.stderr)
+        log(f"RATE LIMIT (429): {json.dumps(e.body)}")
+        raise
 
 # 2. Tools: plain Python functions that read the data of the current case
 DATA_DIR = "data"
@@ -65,11 +86,10 @@ def query_data(question):
     messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
     error = ""
     for attempt in range(2):                              # one retry if the code fails
-        reply = client.chat.completions.create(
-            model=CODER_MODEL, messages=messages, temperature=0).choices[0].message.content
+        reply = chat(CODER_MODEL, messages)
         m = re.search(r"```(?:python)?\n(.*?)```", reply, re.S)
         code = m.group(1) if m else reply
-        print(f"    [coder] code:\n{code.strip()}")
+        log(f"    [coder] code:\n{code.strip()}")
         try:
             env = {"DF": DF.copy(), "pd": pd, "np": np}
             exec(code, env)                               # run the code
@@ -80,7 +100,7 @@ def query_data(question):
             return f"Result of the code for '{question}':\n{text[:2000]}"
         except Exception as e:
             error = f"{type(e).__name__}: {e}"
-            print(f"    [coder] error: {error}")
+            log(f"    [coder] error: {error}")
             messages += [{"role": "assistant", "content": reply},
                          {"role": "user", "content": f"The code failed with: {error}\n"
                           f"The columns of DF are exactly {list(DF.columns)}. Fix the code and reply with the code only."}]
@@ -130,12 +150,11 @@ def run(question, max_steps=20):
             messages.append({"role": "user", "content": "Last step: reply with final_answer now."})
         
         # call the model, get the reply, temperature=0 for highest probability output 
-        reply = client.chat.completions.create(
-            model=MODEL, messages=messages, temperature=0).choices[0].message.content
+        reply = chat(MODEL, messages)
         # append the reply to the memory
         messages.append({"role": "assistant", "content": reply})
         # 6. log every step
-        print(f"--- step {step}\n{reply}")                
+        log(f"--- step {step}\n{reply}")                
         # 7. parse and check the reply: must be a JSON object with "action" and optional "args"
         try:
             start = reply.index("{")                                  # where the JSON begins
@@ -144,7 +163,7 @@ def run(question, max_steps=20):
             name, args = act["action"], act.get("args", {})
         except Exception as e:
             note = f"Invalid format ({e}). Reply with ONE JSON object only."
-            print(f"Note: {note}")                                    # show it in the log
+            log(f"Note: {note}")                                    # show it in the log
             messages.append({"role": "user", "content": note})
             continue
         
@@ -170,11 +189,16 @@ def run(question, max_steps=20):
             except Exception as e:                        # bad arguments -> tell the model
                 obs = f"Tool error: {e}"
         
-        print(f"Observation: {obs}")
+        log(f"Observation: {obs}")
         # 9. append the observation to the memory
         messages.append({"role": "user", "content": f"Observation: {obs}"})
     return {"error": "no answer within the step limit"}
 
 if __name__ == "__main__":
+    truth = json.load(open(os.path.join(DATA_DIR, "truth.json")))
+    # for case_id in sorted(truth):          # e.g. sorted(truth)[7:] to start from case_08
+    #     log(f"=== {case_id} ===")
+    #     load_case(case_id)
+    #     print(case_id, run(QUESTION), truth[case_id], flush=True)
     load_case("case_01")             
-    print(run(QUESTION))
+    print(run(QUESTION), truth["case_01"], flush=True)
