@@ -1,0 +1,15 @@
+case_01 {'component': 'checkout', 'reason': 'CPU fault', 'time': '02:51'} {'component': 'checkout', 'reason': 'CPU fault', 'time': '02:51'}
+case_02 {'component': 'db', 'reason': 'CPU fault', 'time': '02:46'} {'component': 'db', 'reason': 'CPU fault', 'time': '02:46'}
+case_03 {'component': 'db', 'reason': 'network delay', 'time': '01:10'} {'component': 'db', 'reason': 'network delay', 'time': '01:10'}
+case_04 {'component': 'payment', 'reason': 'memory fault', 'time': '03:00'} {'component': 'payment', 'reason': 'memory fault', 'time': '02:55'}
+case_05 {'component': 'catalog', 'reason': 'network delay', 'time': '02:47'} {'component': 'catalog', 'reason': 'network delay', 'time': '02:47'}
+case_06 {'component': 'checkout', 'reason': 'memory fault', 'time': '01:24'} {'component': 'checkout', 'reason': 'memory fault', 'time': '01:20'}
+case_07 {'component': 'db', 'reason': 'memory fault', 'time': '02:22'} {'component': 'db', 'reason': 'memory fault', 'time': '02:16'}
+case_08 {'component': 'catalog', 'reason': 'CPU fault', 'time': '04:51'} {'component': 'catalog', 'reason': 'CPU fault', 'time': '04:51'}
+case_09 {'component': 'payment', 'reason': 'network delay', 'time': '03:10'} {'component': 'payment', 'reason': 'network delay', 'time': '03:10'}
+case_10 {'component': 'frontend', 'reason': 'memory fault', 'time': '02:57'} {'component': 'frontend', 'reason': 'memory fault', 'time': '02:55'}
+case_11 {'component': 'frontend', 'reason': 'CPU fault', 'time': '04:00'} {'component': 'frontend', 'reason': 'CPU fault', 'time': '04:00'}
+case_12 {'component': 'frontend', 'reason': 'network delay', 'time': '04:00'} {'component': 'catalog', 'reason': 'memory fault', 'time': '03:55'}
+case_13 {'component': 'checkout', 'reason': 'network delay', 'time': '03:01'} {'component': 'payment', 'reason': 'CPU fault', 'time': '02:59'}
+case_14 {'component': 'db', 'reason': 'memory fault', 'time': '02:53'} {'component': 'frontend', 'reason': 'network delay', 'time': '03:44'}
+case_15 {'component': 'checkout', 'reason': 'network delay', 'time': '03:07'} {'component': 'checkout', 'reason': 'network delay', 'time': '03:07'}
