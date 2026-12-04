@@ -193,7 +193,7 @@ def run(question, max_steps=20):
 
 if __name__ == "__main__":
     truth = json.load(open(os.path.join(DATA_DIR, "truth.json")))
-    for case_id in sorted(truth)[12:]:          # e.g. sorted(truth)[7:] to start from case_08
+    for case_id in sorted(truth)[13:]:          # e.g. sorted(truth)[7:] to start from case_08
         log(f"=== {case_id} ===")
         load_case(case_id)
         print(case_id, run(QUESTION), truth[case_id], flush=True)
