@@ -49,3 +49,4 @@ case_09 {'component': 'payment', 'reason': 'network delay', 'time': '00:42'} {'c
 case_10 {'component': 'frontend', 'reason': 'memory fault', 'time': '02:38'} {'component': 'frontend', 'reason': 'memory fault', 'time': '02:55'}
 case_11 {'component': 'frontend', 'reason': 'CPU fault', 'time': '04:00'} {'component': 'frontend', 'reason': 'CPU fault', 'time': '04:00'}
 case_12 {'component': 'catalog', 'reason': 'memory fault', 'time': '02:55'} {'component': 'catalog', 'reason': 'memory fault', 'time': '03:55'}
+case_13 {'component': 'payment', 'reason': 'cpu fault', 'time': '02:59'} {'component': 'payment', 'reason': 'CPU fault', 'time': '02:59'}

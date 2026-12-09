@@ -25,7 +25,7 @@ client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/opena
 MODEL = "gemini-3.5-flash-lite"         # LLM 1: the agent
 CODER_MODEL = "gemini-3.5-flash-lite"   # LLM 2: writes pandas code for query_data
 
-LOG_FILE = open("log_hard_v2.txt", "a")
+LOG_FILE = open("log_hard_v3.txt", "a")
 
 def log(text):
     LOG_FILE.write(text + "\n")
@@ -103,7 +103,23 @@ def query_data(question):
                           f"The columns of DF are exactly {list(DF.columns)}. Fix the code and reply with the code only."}]
     return f"The helper could not answer (code error: {error}). Ask in a simpler way."
 
-TOOLS = {"list_components": list_components, "query_data": query_data}
+# a fixed change-detection tool, the same algorithm every time
+def detect_changes():
+    """For every service and KPI: the minute where the averages before and after differ most,
+    the two averages and the change in %. A short spike barely moves the averages, so it is ignored."""
+    rows = []
+    for s, g in DF.groupby("service"):
+        g = g.sort_values("time")
+        for kpi in ("cpu", "memory", "latency"):
+            v = g[kpi].to_numpy(dtype=float)
+            k = max(range(10, len(v) - 10), key=lambda i: abs(v[i:].mean() - v[:i].mean()))
+            before, after = v[:k].mean(), v[k:].mean()
+            rows.append({"service": s, "kpi": kpi, "start": g["time"].iloc[k],
+                         "avg_before": round(before, 1), "avg_after": round(after, 1),
+                         "change_%": round((after - before) / before * 100)})
+    return pd.DataFrame(rows).to_string(index=False)
+
+TOOLS = {"list_components": list_components, "detect_changes": detect_changes, "query_data": query_data}
 
 
 # 3. Prompt
@@ -112,12 +128,14 @@ Possible reasons: CPU fault, memory fault, network delay.
 
 Tools:
 - list_components(): all services and which services each one calls
+- detect_changes(): for EVERY service and KPI: when the main change starts, the average before and after it,
+  and the change in %. Computed by a fixed function: use it first.
 - query_data(question): ask any question about the cpu, memory and latency data, in plain English.
   A helper writes and runs pandas code and returns the result table. Ask one clear question at a time.
 
 How to diagnose (in this order):
 1. Look at the system: call list_components to see which service calls which.
-2. Find changes: use query_data to check cpu, memory and latency of EVERY service (when each one changes, and its average before and after the change).
+2. Find changes: call detect_changes (use query_data only for other questions).
 3. Keep only real faults: a real fault changes the average a lot (more than 50%) and stays.
    A change of a few percent, or a short spike that goes back to normal, is noise. Ignore it.
 4. Find the root cause among the real faults:
@@ -193,7 +211,7 @@ def run(question, max_steps=20):
 
 if __name__ == "__main__":
     truth = json.load(open(os.path.join(DATA_DIR, "truth.json")))
-    for case_id in sorted(truth)[12:]:          # e.g. sorted(truth)[7:] to start from case_08
+    for case_id in sorted(truth)[14:]:          # e.g. sorted(truth)[7:] to start from case_08
         log(f"=== {case_id} ===")
         load_case(case_id)
         print(case_id, run(QUESTION), truth[case_id], flush=True)
