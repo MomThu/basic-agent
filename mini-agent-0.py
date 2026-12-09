@@ -28,7 +28,7 @@ MODEL = "gemini-3.5-flash-lite"
 DATA_DIR = "data_hard"
 DF = None  # metrics of the current case, set by load_case()
 
-LOG_FILE = open("log_hard.txt", "a")
+LOG_FILE = open("log_hard_v0.txt", "a")
 
 def log(text):
     LOG_FILE.write(text + "\n")
