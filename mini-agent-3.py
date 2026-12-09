@@ -94,39 +94,59 @@ DF = None     # metrics of the current query, set by load_case()
 DATE = None   # day of the current query, "YYYY-MM-DD"
 WINDOW_START = None   # first minute of the failure window, "HH:MM"
 
-def read_metric_file(path, lo, hi):
-    """One metric CSV -> long format (time, service, kpi, value), only rows between lo and hi.
+WINDOW = None        # (first, last) minute of the day of the failure window, e.g. (90, 120)
+DAY = None           # the whole day of metrics: minute, service, kpi, value (the baseline of every KPI)
+_DAY_CACHE = {}
+
+def to_minute(t):
+    """Timestamps in s or ms -> minute of the day in the system's time zone."""
+    t = pd.to_numeric(t, errors="coerce")
+    unit = "ms" if t.dropna().iloc[0] > 1e11 else "s"
+    t = pd.to_datetime(t, unit=unit, utc=True).dt.tz_convert(TZ)
+    return t.dt.hour * 60 + t.dt.minute
+
+def hhmm(minute):
+    return f"{int(minute) // 60:02d}:{int(minute) % 60:02d}"
+
+def read_metric_file(path):
+    """One metric CSV of one day -> long format (minute, service, kpi, value).
     Two layouts exist: long (cmdb_id + name/kpi_name + value) and wide (one entity column and one
     column per KPI, e.g. metric_app.csv / metric_service.csv). Timestamps are in s or ms."""
     d = pd.read_csv(path)
     tcol = next(c for c in ("timestamp", "startTime") if c in d.columns)
-    unit = "ms" if d[tcol].iloc[0] > 1e11 else "s"
-    t = pd.to_datetime(d[tcol], unit=unit, utc=True).dt.tz_convert(TZ).dt.tz_localize(None)
-    d = d[(t >= lo) & (t <= hi)].assign(time=t.dt.strftime("%H:%M"))
+    d["minute"] = to_minute(d[tcol])
     kcol = next((c for c in ("kpi_name", "name") if c in d.columns), None)
     if kcol and "cmdb_id" in d.columns and "value" in d.columns:            # long layout
         d = d.rename(columns={"cmdb_id": "service", kcol: "kpi"})
     else:                                                                    # wide layout
-        ecol = next(c for c in d.columns if c != "time" and not pd.api.types.is_numeric_dtype(d[c]))
-        kpis = [c for c in d.columns if c not in (tcol, ecol, "time") and pd.api.types.is_numeric_dtype(d[c])]
-        d = d.melt(id_vars=["time", ecol], value_vars=kpis, var_name="kpi").rename(columns={ecol: "service"})
-    return d[["time", "service", "kpi", "value"]]
+        ecol = next(c for c in d.columns if c != "minute" and not pd.api.types.is_numeric_dtype(d[c]))
+        kpis = [c for c in d.columns if c not in (tcol, ecol, "minute") and pd.api.types.is_numeric_dtype(d[c])]
+        d = d.melt(id_vars=["minute", ecol], value_vars=kpis, var_name="kpi").rename(columns={ecol: "service"})
+    return d[["minute", "service", "kpi", "value"]]
 
-# load the metrics of the query window (+30 minutes before it, as baseline) into DF, long format:
-# time ("HH:MM", UTC+8), service (= cmdb_id, the entity), kpi (metric name), value
+def load_day(date):
+    """All metric files of one day, one value per (minute, service, kpi). Cached: queries of the same day reuse it.
+    Every metric file of that day is read (Market has several telemetry folders: cloudbed-1, cloudbed-2)."""
+    if date not in _DAY_CACHE:
+        files = glob.glob(os.path.join(DATA_DIR, "**", "telemetry", date.replace("-", "_"), "metric", "*.csv"),
+                          recursive=True)
+        d = pd.concat([read_metric_file(f) for f in files], ignore_index=True)
+        d["value"] = pd.to_numeric(d["value"], errors="coerce")
+        _DAY_CACHE.clear()                                            # keep one day in memory
+        _DAY_CACHE[date] = d.dropna(subset=["value"]).groupby(["minute", "service", "kpi"], as_index=False)["value"].mean()
+    return _DAY_CACHE[date]
+
+# load the day of the query (DAY, the baseline) and the query window (+30 minutes before it) into DF,
+# long format: time ("HH:MM", UTC+8), service (= cmdb_id, the entity), kpi (metric name), value
 def load_case(instruction):
-    global DF, DATE, WINDOW_START
+    global DF, DAY, DATE, WINDOW_START, WINDOW
     m = re.search(r"(\w+ \d+, \d{4}).*?(\d\d:\d\d) (?:to|and) (\d\d:\d\d)", instruction)
     DATE = datetime.strptime(m.group(1), "%B %d, %Y").strftime("%Y-%m-%d")
     WINDOW_START = m.group(2)
-    lo = pd.Timestamp(f"{DATE} {m.group(2)}") - pd.Timedelta(minutes=BASELINE_MIN)
-    hi = pd.Timestamp(f"{DATE} {m.group(3)}")
-    # every metric file of that day (Market has several telemetry folders: cloudbed-1, cloudbed-2)
-    files = glob.glob(os.path.join(DATA_DIR, "**", "telemetry", DATE.replace("-", "_"), "metric", "*.csv"),
-                      recursive=True)
-    d = pd.concat([read_metric_file(f, lo, hi) for f in files], ignore_index=True)
-    d["value"] = pd.to_numeric(d["value"], errors="coerce")
-    DF = d.dropna(subset=["value"]).groupby(["time", "service", "kpi"], as_index=False)["value"].mean()
+    WINDOW = tuple(int(x[:2]) * 60 + int(x[3:]) for x in (m.group(2), m.group(3)))
+    DAY = load_day(DATE)
+    d = DAY[(DAY["minute"] >= WINDOW[0] - BASELINE_MIN) & (DAY["minute"] <= WINDOW[1])]
+    DF = d.assign(time=d["minute"].map(hhmm))[["time", "service", "kpi", "value"]].reset_index(drop=True)
 
 def is_candidate(entity):
     """An entity of the data that is (or contains) a candidate component, e.g. 'node-1.adservice-0'."""
@@ -199,27 +219,152 @@ def query_data(question):
                           f"The columns of DF are exactly {list(DF.columns)}. Fix the code and reply with the code only."}]
     return f"The helper could not answer (code error: {error}). Ask in a simpler way."
 
-# a fixed change-detection tool, the same algorithm every time
-def detect_changes():
-    """A fixed algorithm (the same every time), use it first: for every candidate entity and KPI, the minute
-    where the averages before and after differ most, the two averages and the change in %; returns the 30
-    largest changes. A short spike barely moves the averages, so it is ignored."""
-    rows = []
-    for (s, kpi), g in DF.groupby(["service", "kpi"]):
-        if not is_candidate(s) or len(g) < 25:            # never the root cause / too few points (5-minute KPIs)
-            continue
-        g = g.sort_values("time")
-        v = g["value"].to_numpy(dtype=float)
-        k = max(range(10, len(v) - 10), key=lambda i: abs(v[i:].mean() - v[:i].mean()))
-        before, after = v[:k].mean(), v[k:].mean()
-        rows.append({"service": s, "kpi": kpi, "start": g["time"].iloc[k],
-                     "avg_before": round(before, 3), "avg_after": round(after, 3),
-                     "change_%": round((after - before) / (abs(before) + 1e-9) * 100)})
-    # about 2000 (service, kpi) pairs: return only the 30 largest changes
-    out = pd.DataFrame(rows)
-    return out.reindex(out["change_%"].abs().sort_values(ascending=False).index).head(30).to_string(index=False)
+# ---- anomaly detection: parameter-free, the same algorithm for every dataset ----
+SCALES = (1, 2, 4, 8)      # anomaly lengths tried, in samples (a doubling grid, not tuned)
 
-TOOLS = {"list_components": list_components, "detect_changes": detect_changes, "query_data": query_data}
+def kpi_anomaly(minutes, values, window):
+    """How unusual the failure window is for ONE KPI series, compared with the same series on the rest of the day.
+    For each length k (samples) and direction (up / down): the most extreme level the series holds for k samples
+    in a row inside the window, and the empirical p-value = share of history windows OF THE SAME LENGTH whose
+    most extreme level is at least as extreme (comparing a window's maximum with single history points would
+    make every window look rare). The best (k, direction) is kept, Bonferroni-corrected for the 2 x len(SCALES) tries.
+    Start = first point of the fault: walk back while the value is past half-way between normal and that level."""
+    win = (minutes >= window[0]) & (minutes < window[1])
+    hist_v = values[~win]
+    if win.sum() == 0 or len(hist_v) < 2 * max(SCALES):
+        return None
+    med = np.median(hist_v)
+    mad = np.median(np.abs(hist_v - med)) * 1.4826 or np.std(hist_v)
+    best = None
+    for k in SCALES:
+        if k > win.sum():
+            break
+        sw = np.lib.stride_tricks.sliding_window_view(values, k)
+        inside = np.lib.stride_tricks.sliding_window_view(win, k).all(axis=1)
+        outside = ~np.lib.stride_tricks.sliding_window_view(win, k).any(axis=1)
+        if not inside.any() or not outside.any():
+            continue
+        L = int(inside.sum())                                  # window length, in level positions
+        if outside.sum() < L + 1:
+            continue
+        for direction, level in (("up", sw.min(axis=1)), ("down", sw.max(axis=1))):
+            obs = level[inside].max() if direction == "up" else level[inside].min()
+            # history windows of length L that lie fully outside the failure window, and their extreme level
+            blocks = np.lib.stride_tricks.sliding_window_view(level, L)
+            clean = np.lib.stride_tricks.sliding_window_view(outside, L).all(axis=1)
+            if not clean.any():
+                continue
+            hist = blocks[clean].max(axis=1) if direction == "up" else blocks[clean].min(axis=1)
+            n_extreme = (hist >= obs).sum() if direction == "up" else (hist <= obs).sum()
+            p = (1 + n_extreme) / (1 + len(hist))
+            if best is None or p < best["p"]:
+                pos = np.where(inside & (level == obs))[0][0]
+                best = {"p": p, "k": k, "direction": direction, "pos": pos, "level": obs}
+    if best is None:
+        return None
+    half = med + 0.5 * (best["level"] - med)
+    s = best["pos"]
+    beyond = (lambda x: x >= half) if best["direction"] == "up" else (lambda x: x <= half)
+    while s - 1 >= 0 and win[s - 1] and beyond(values[s - 1]):
+        s -= 1
+    z = (best["level"] - med) / mad if mad > 0 else (0.0 if best["level"] == med else 999.0)
+    return {"p": min(1.0, best["p"] * 2 * len(SCALES)), "direction": best["direction"],
+            "start": int(minutes[s]), "normal": med, "level": best["level"], "robust_z": float(np.clip(z, -999, 999))}
+
+def entity_ranking(day, window):
+    """Rank candidate entities. Each KPI gets an empirical p-value (kpi_anomaly); the KPIs of one entity are
+    combined with the harmonic mean p-value (valid for dependent KPIs, and an entity with many KPIs gets no
+    advantage). Returns (entities table, KPI table)."""
+    rows = []
+    for (s, kpi), g in day[day["service"].map(is_candidate)].groupby(["service", "kpi"], sort=False):
+        g = g.sort_values("minute")
+        a = kpi_anomaly(g["minute"].to_numpy(), g["value"].to_numpy(float), window)
+        if a:
+            rows.append({"entity": s, "kpi": kpi, **a})
+    kpis = pd.DataFrame(rows)
+    ent = kpis.groupby("entity").agg(n_kpis=("p", "size"), p_entity=("p", lambda p: len(p) / (1 / p).sum()),
+                                     max_abs_z=("robust_z", lambda z: z.abs().max())).reset_index()
+    ent["level"] = ent["entity"].map(pattern)
+    ent = ent.sort_values(["p_entity", "max_abs_z"], ascending=[True, False]).reset_index(drop=True)
+    kpis = kpis.sort_values(["p", "robust_z"], ascending=[True, False], key=lambda c: c.abs() if c.name == "robust_z" else c)
+    return ent, kpis
+
+def detect_changes(top_per_level=3, max_levels=8):
+    """A fixed, parameter-free algorithm (the same every time), use it first. Every KPI of every candidate entity
+    in the failure window is compared with the same KPI on the rest of the day (up and down, short and long
+    anomalies): p = how rare the window is (empirical p-value, smaller = more abnormal). The KPIs of an entity are
+    combined into one p per entity, corrected for its number of KPIs. Entities are ranked WITHIN each level
+    (entity group, e.g. all containers), because p-values of different levels are not directly comparable.
+    For each level: stands_out = how much its top entity is more abnormal than the other entities of that level
+    (in orders of magnitude of p), and its top entities with their top KPIs (direction, p, first minute of the
+    fault, normal value -> abnormal level)."""
+    ent, kpis = entity_ranking(DAY, WINDOW)
+    ent = ent.assign(lp=-np.log10(ent["p_entity"]))
+    levels = []
+    for lvl, g in ent.groupby("level", sort=False):
+        g = g.sort_values("lp", ascending=False)
+        levels.append((g["lp"].iloc[0] - g["lp"].iloc[1:].median() if len(g) > 1 else 0.0, lvl, g))
+    lines = []
+    for stands_out, lvl, g in sorted(levels, key=lambda x: -x[0])[:max_levels]:
+        lines.append(f"== level {lvl} ({len(g)} entities), stands_out = {stands_out:.2f} ==")
+        for r in g.head(top_per_level).itertuples():
+            ev = kpis[kpis["entity"] == r.entity].head(3)
+            ev = "; ".join(f"{k.kpi} ({k.direction}, p={k.p:.3g}, start {hhmm(k.start)}, {k.normal:.3g} -> {k.level:.3g})"
+                           for k in ev.itertuples())
+            lines.append(f"  {r.entity}  p={r.p_entity:.3g}  {ev}")
+    return "\n".join(lines)
+
+
+# ---- traces: who calls whom during the failure window ----
+TRACE_COLS = {"time": ("timestamp", "startTime"), "id": ("span_id", "id"), "parent": ("parent_id", "parent_span", "pid"),
+              "entity": ("cmdb_id",), "duration": ("duration", "elapsedTime"), "ds": ("dsName",)}
+_TRACE_CACHE = {}
+
+def load_traces():
+    """Spans of the failure window (+ baseline) from every trace file of the day, read in chunks (files are ~1 GB)."""
+    key = (DATE, WINDOW)
+    if key not in _TRACE_CACHE:
+        files = glob.glob(os.path.join(DATA_DIR, "**", "telemetry", DATE.replace("-", "_"), "trace", "*.csv"), recursive=True)
+        parts = []
+        for f in files:
+            header = pd.read_csv(f, nrows=0).columns
+            cols = {k: next((c for c in v if c in header), None) for k, v in TRACE_COLS.items()}
+            for c in pd.read_csv(f, usecols=[c for c in cols.values() if c], dtype=str, chunksize=2_000_000):
+                c = c.rename(columns={v: k for k, v in cols.items() if v})
+                c["minute"] = to_minute(c["time"])
+                parts.append(c[(c["minute"] >= WINDOW[0] - BASELINE_MIN) & (c["minute"] < WINDOW[1])])
+        _TRACE_CACHE.clear()
+        _TRACE_CACHE[key] = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    return _TRACE_CACHE[key]
+
+def call_graph(entities=""):
+    """Who calls whom, from the traces of the failure window: edges caller -> callee with the number of calls and
+    the average duration before and during the window. Give a comma-separated list of entities to keep only
+    edges that touch them (e.g. "docker_001, docker_002"). Use it to find the most downstream faulty component
+    when several components of the same level are faulty. Slow the first time (traces are large)."""
+    t = load_traces()
+    if t.empty:
+        return "This dataset has no traces for this day."
+    t = t.assign(duration=pd.to_numeric(t["duration"], errors="coerce"))
+    parent = t[["id", "entity"]].rename(columns={"id": "parent", "entity": "caller"})
+    e = t.merge(parent, on="parent", how="inner").rename(columns={"entity": "callee"})[["caller", "callee", "minute", "duration"]]
+    if "ds" in t.columns:                                         # extra callee column (e.g. dsName: the database)
+        ext = t.dropna(subset=["ds"]).rename(columns={"entity": "caller", "ds": "callee"})[["caller", "callee", "minute", "duration"]]
+        e = pd.concat([e, ext], ignore_index=True)
+    e = e[e["caller"] != e["callee"]].dropna(subset=["callee"])
+    keep = [x.strip() for x in entities.split(",") if x.strip()]
+    if keep:
+        e = e[e["caller"].isin(keep) | e["callee"].isin(keep)]
+    if e.empty:
+        return "No calls found between these entities."
+    during = e["minute"] >= WINDOW[0]
+    out = e.groupby(["caller", "callee"]).agg(calls=("minute", "size")).join(
+        e[~during].groupby(["caller", "callee"])["duration"].mean().rename("avg_ms_before")).join(
+        e[during].groupby(["caller", "callee"])["duration"].mean().rename("avg_ms_during"))
+    return out.round(1).sort_values("calls", ascending=False).head(40).to_string()
+
+TOOLS = {"list_components": list_components, "detect_changes": detect_changes, "call_graph": call_graph,
+         "query_data": query_data}
 
 
 # 4. Prompt = 4 layers. Only CORE is text written by hand; it never changes.
@@ -241,14 +386,18 @@ that is monitored (a host, a container, a service, a database, ...), a KPI is on
 
 # How to diagnose
 1. Start with the overview tools, then use the detailed tools only to check specific entities or KPIs.
-2. Keep only real anomalies: a KPI that moves far from its own normal level (the baseline before the failure
-   window) and stays there for several minutes. A single-minute spike, or a KPI that is always noisy, is not
-   evidence. Compare a value with the same KPI's normal level, not with other KPIs.
+2. Keep only real anomalies: a KPI that moves far from its own normal level (the same KPI on the rest of the
+   day) and stays there for several minutes. Anomalies can go up or down (a drop of traffic or success rate
+   can mean packet loss). A single-minute spike, or a KPI that is always noisy, is not evidence.
 3. Find the root cause among the real anomalies:
-   - Faults spread: one component fails first and the components that depend on it show symptoms later.
-     The root cause is the candidate component whose anomaly starts first, not the one with the biggest symptom.
-   - The reason is the possible reason whose meaning best matches the KPI of that anomaly.
-   - The time is the first minute of that anomaly.
+   - Level first: if faulty components are found at different levels (e.g. hosts and containers), choose the
+     level whose top entity clearly stands out from its peers AND whose abnormal KPI matches a possible reason.
+     Many entities of a level being slightly abnormal together is usually a symptom, not the cause.
+   - Then the component within that level: faults spread from a component to the components that call it,
+     so the root cause is the most downstream FAULTY component of the call chain (use call_graph), and its
+     fault starts first. It is not the component with the biggest symptom, and never a healthy component.
+   - The reason is the possible reason whose meaning best matches the KPI of that fault.
+   - The time is the first minute of that fault.
 4. Answer only with names from the possible lists, written exactly as shown.
 
 # Answer format
