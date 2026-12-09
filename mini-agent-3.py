@@ -95,8 +95,38 @@ DATE = None   # day of the current query, "YYYY-MM-DD"
 WINDOW_START = None   # first minute of the failure window, "HH:MM"
 
 WINDOW = None        # (first, last) minute of the day of the failure window, e.g. (90, 120)
-DAY = None           # the whole day of metrics: minute, service, kpi, value (the baseline of every KPI)
+DAY = None           # the whole day of metrics, long format (the baseline of every KPI); time = minute of the day
 _DAY_CACHE = {}
+
+# Column roles. The only place with column names: hints to recognise the role of a column in a raw file.
+# A column that matches no hint is recognised by its data (epoch numbers = time, first text column = entity).
+ROLE_HINTS = {
+    "time":     ("timestamp", "startTime", "time"),
+    "entity":   ("cmdb_id", "serviceName", "service", "tc", "pod", "node", "instance"),
+    "kpi":      ("kpi_name", "name", "kpi", "metric"),
+    "value":    ("value",),
+    # traces
+    "span":     ("span_id", "id"),
+    "parent":   ("parent_id", "parent_span", "pid"),
+    "duration": ("duration", "elapsedTime"),
+    "callee":   ("dsName",),
+}
+COLS = {}   # role -> column name used inside the agent, taken from the data itself (e.g. Telecom: entity = cmdb_id)
+
+def is_epoch(s):
+    """Numbers that look like Unix timestamps in seconds or milliseconds."""
+    v = pd.to_numeric(s, errors="coerce").dropna()
+    return len(v) > 0 and v.between(1e9, 1e10).all() or len(v) > 0 and v.between(1e12, 1e13).all()
+
+def detect_roles(df, roles=("time", "entity", "kpi", "value")):
+    """role -> column of this raw table (None if absent): first by name hints, then by the data."""
+    text = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    found = {r: next((c for c in ROLE_HINTS[r] if c in df.columns), None) for r in roles}
+    if "time" in roles and found["time"] is None:
+        found["time"] = next((c for c in df.columns if is_epoch(df[c].head(100))), None)
+    if "entity" in roles and found["entity"] is None:
+        found["entity"] = next((c for c in text if c != found.get("kpi")), None)
+    return found
 
 def to_minute(t):
     """Timestamps in s or ms -> minute of the day in the system's time zone."""
@@ -108,36 +138,42 @@ def to_minute(t):
 def hhmm(minute):
     return f"{int(minute) // 60:02d}:{int(minute) % 60:02d}"
 
-def read_metric_file(path):
-    """One metric CSV of one day -> long format (minute, service, kpi, value).
-    Two layouts exist: long (cmdb_id + name/kpi_name + value) and wide (one entity column and one
-    column per KPI, e.g. metric_app.csv / metric_service.csv). Timestamps are in s or ms."""
-    d = pd.read_csv(path)
-    tcol = next(c for c in ("timestamp", "startTime") if c in d.columns)
-    d["minute"] = to_minute(d[tcol])
-    kcol = next((c for c in ("kpi_name", "name") if c in d.columns), None)
-    if kcol and "cmdb_id" in d.columns and "value" in d.columns:            # long layout
-        d = d.rename(columns={"cmdb_id": "service", kcol: "kpi"})
+def to_long(d, roles):
+    """One raw metric table -> long format with the agent's column names COLS (time = minute of the day).
+    Two layouts exist: long (entity + kpi + value columns) and wide (one entity column and one column per KPI,
+    e.g. metric_app.csv / metric_service.csv). Timestamps are in s or ms."""
+    T, E, K, V = COLS["time"], COLS["entity"], COLS["kpi"], COLS["value"]
+    minute = to_minute(d[roles["time"]])
+    if roles["kpi"] and roles["value"]:                                     # long layout
+        out = d[[roles["entity"], roles["kpi"], roles["value"]]].set_axis([E, K, V], axis=1)
     else:                                                                    # wide layout
-        ecol = next(c for c in d.columns if c != "minute" and not pd.api.types.is_numeric_dtype(d[c]))
-        kpis = [c for c in d.columns if c not in (tcol, ecol, "minute") and pd.api.types.is_numeric_dtype(d[c])]
-        d = d.melt(id_vars=["minute", ecol], value_vars=kpis, var_name="kpi").rename(columns={ecol: "service"})
-    return d[["minute", "service", "kpi", "value"]]
+        kpis = [c for c in d.columns if c not in (roles["time"], roles["entity"]) and pd.api.types.is_numeric_dtype(d[c])]
+        out = (d[[roles["entity"]] + kpis].rename(columns={roles["entity"]: E})
+                .melt(id_vars=[E], value_vars=kpis, var_name=K, value_name=V))
+        minute = pd.concat([minute] * len(kpis), ignore_index=True)
+    return out.reset_index(drop=True).assign(**{T: minute.to_numpy()})[[T, E, K, V]]
 
 def load_day(date):
-    """All metric files of one day, one value per (minute, service, kpi). Cached: queries of the same day reuse it.
-    Every metric file of that day is read (Market has several telemetry folders: cloudbed-1, cloudbed-2)."""
+    """All metric files of one day, long format, one value per (minute, entity, kpi). Cached: queries of the same
+    day reuse it. Every metric file of that day is read (Market has several telemetry folders: cloudbed-1/2).
+    The agent's column names (COLS) are the names used by the data: those of the first long-layout file."""
     if date not in _DAY_CACHE:
         files = glob.glob(os.path.join(DATA_DIR, "**", "telemetry", date.replace("-", "_"), "metric", "*.csv"),
                           recursive=True)
-        d = pd.concat([read_metric_file(f) for f in files], ignore_index=True)
-        d["value"] = pd.to_numeric(d["value"], errors="coerce")
+        raw = [pd.read_csv(f) for f in files]
+        roles = [detect_roles(d) for d in raw]
+        if not COLS:
+            ref = next((r for r in roles if r["kpi"] and r["value"]), roles[0])
+            COLS.update({r: ref[r] or r for r in ("time", "entity", "kpi", "value")})
+        d = pd.concat([to_long(x, r) for x, r in zip(raw, roles)], ignore_index=True)
+        d[COLS["value"]] = pd.to_numeric(d[COLS["value"]], errors="coerce")
+        keys = [COLS["time"], COLS["entity"], COLS["kpi"]]
         _DAY_CACHE.clear()                                            # keep one day in memory
-        _DAY_CACHE[date] = d.dropna(subset=["value"]).groupby(["minute", "service", "kpi"], as_index=False)["value"].mean()
+        _DAY_CACHE[date] = d.dropna(subset=[COLS["value"]]).groupby(keys, as_index=False)[COLS["value"]].mean()
     return _DAY_CACHE[date]
 
 # load the day of the query (DAY, the baseline) and the query window (+30 minutes before it) into DF,
-# long format: time ("HH:MM", UTC+8), service (= cmdb_id, the entity), kpi (metric name), value
+# long format with the data's own column names; in DF the time column holds "HH:MM" (UTC+8)
 def load_case(instruction):
     global DF, DAY, DATE, WINDOW_START, WINDOW
     m = re.search(r"(\w+ \d+, \d{4}).*?(\d\d:\d\d) (?:to|and) (\d\d:\d\d)", instruction)
@@ -145,8 +181,9 @@ def load_case(instruction):
     WINDOW_START = m.group(2)
     WINDOW = tuple(int(x[:2]) * 60 + int(x[3:]) for x in (m.group(2), m.group(3)))
     DAY = load_day(DATE)
-    d = DAY[(DAY["minute"] >= WINDOW[0] - BASELINE_MIN) & (DAY["minute"] <= WINDOW[1])]
-    DF = d.assign(time=d["minute"].map(hhmm))[["time", "service", "kpi", "value"]].reset_index(drop=True)
+    T = COLS["time"]
+    d = DAY[(DAY[T] >= WINDOW[0] - BASELINE_MIN) & (DAY[T] <= WINDOW[1])]
+    DF = d.assign(**{T: d[T].map(hhmm)}).reset_index(drop=True)
 
 def is_candidate(entity):
     """An entity of the data that is (or contains) a candidate component, e.g. 'node-1.adservice-0'."""
@@ -155,47 +192,84 @@ def is_candidate(entity):
 def list_components():
     """The full list of candidate root cause components, the other monitored entities
     (never the root cause) and the time range of the loaded data."""
-    others = sorted(s for s in DF["service"].unique() if not is_candidate(s))
+    T, E, K = COLS["time"], COLS["entity"], COLS["kpi"]
+    others = sorted(s for s in DF[E].unique() if not is_candidate(s))
     return (f"Candidate root cause components: {', '.join(COMPONENTS)}.\n"
             f"Other monitored entities (never the root cause): {', '.join(others[:40]) or 'none'}"
             f"{' ...' if len(others) > 40 else ''}.\n"
-            f"Data loaded: {DF['time'].min()} to {DF['time'].max()} on {DATE} (the failure window starts at "
+            f"Data loaded: {DF[T].min()} to {DF[T].max()} on {DATE} (the failure window starts at "
             f"{WINDOW_START}; earlier minutes are the normal baseline); "
-            f"{DF['service'].nunique()} entities, {DF['kpi'].nunique()} KPIs.")
+            f"{DF[E].nunique()} entities, {DF[K].nunique()} KPIs.")
 
 
+# The coder prompt has no column names written by hand: the schema and the column rules come from DF itself.
 CODER_SYSTEM = """You write Python (pandas) code to answer a question about monitoring data.
-A DataFrame named DF is already loaded. Its columns are exactly: "time", "service", "kpi", "value" (long format).
-- time: "HH:MM" string, one row per service, kpi and minute from {start} to {end} (sorted by time)
-- service: the monitored entity: {entities}
-- kpi: metric name: {kpis}
+A DataFrame named DF is already loaded ({n_rows} rows). Its columns, found in the data:
+{schema}
 First rows of DF:
 {head}
 pandas is imported as pd and numpy as np.
 Rules:
 - Put the answer in a variable named result (a number, string, Series or small DataFrame of at most 20 rows).
-- For times, use the values of the "time" column, never the row index.
-- Find when a change starts from the data, separately for each service; never split the period at a fixed minute.
+- Use only the columns listed above, with exactly these names.
+{column_rules}
+- Find when a change starts from the data, separately for each series; never split the period at a fixed time.
 - Do not print, plot, read or write files.
-- Rows of different services and KPIs are mixed. Always filter or group by service AND kpi first before diff, shift or mean.
 - Never return the raw rows. Return a summary of at most 20 rows.
 Reply with only one Python code block."""
 
 
 def shorten(names, n=300):
     """Comma-separated sorted names, at most n of them (some datasets have thousands of KPIs)."""
-    names = sorted(names)
+    names = sorted(map(str, names))
     return ", ".join(names[:n]) + (f" ... ({len(names)} in total)" if len(names) > n else "")
+
+
+def time_column(df):
+    """The column that holds times: string values like HH:MM or HH:MM:SS, or a datetime dtype."""
+    for c in df.columns:
+        if pd.api.types.is_datetime64_any_dtype(df[c]):
+            return c
+        if not pd.api.types.is_numeric_dtype(df[c]) and df[c].astype(str).head(50).str.fullmatch(r"\d\d:\d\d(:\d\d)?").all():
+            return c
+    return None
+
+
+def describe_columns(df):
+    """One line per column: name, type, number of distinct values, and its range or its values."""
+    lines, tcol = [], time_column(df)
+    for c in df.columns:
+        s = df[c]
+        if c == tcol:
+            lines.append(f'- "{c}": time, {s.nunique()} distinct values from {s.min()} to {s.max()}')
+        elif pd.api.types.is_numeric_dtype(s):
+            lines.append(f'- "{c}": number, from {s.min():.4g} to {s.max():.4g}')
+        else:
+            lines.append(f'- "{c}": text, {s.nunique()} distinct values: {shorten(s.dropna().unique())}')
+    return "\n".join(lines)
+
+
+def column_rules(df):
+    """Rules that depend on the columns: which one is the time, and which text columns identify one series."""
+    tcol = time_column(df)
+    keys = [c for c in df.columns if c != tcol and not pd.api.types.is_numeric_dtype(df[c])]
+    rules = []
+    if tcol:
+        rules.append(f'- For times, use the values of the "{tcol}" column, never the row index.')
+    if keys:
+        keys_txt = " AND ".join(f'"{k}"' for k in keys)
+        rules.append(f"- One series = one combination of {keys_txt}; rows of different series are mixed. "
+                     f"Always filter or group by {keys_txt} first before diff, shift, mean or comparing over time.")
+    return "\n".join(rules)
 
 
 def query_data(question):
     """Ask any question about the loaded data in plain English; a helper writes and runs pandas code
     and returns the result table. Ask one clear question at a time."""
     # LLM 2 writes the code, it runs on DF, the agent only sees the result table
-    system = (CODER_SYSTEM.replace("{head}", DF.head(5).to_string(index=False))
-                           .replace("{entities}", shorten(DF["service"].unique()))
-                           .replace("{kpis}", shorten(DF["kpi"].unique()))
-                           .replace("{start}", DF["time"].min()).replace("{end}", DF["time"].max()))
+    system = (CODER_SYSTEM.replace("{n_rows}", str(len(DF))).replace("{schema}", describe_columns(DF))
+                           .replace("{head}", DF.head(5).to_string(index=False))
+                           .replace("{column_rules}", column_rules(DF)))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
     error = ""
     for attempt in range(2):                              # one retry if the code fails
@@ -275,10 +349,11 @@ def entity_ranking(day, window):
     """Rank candidate entities. Each KPI gets an empirical p-value (kpi_anomaly); the KPIs of one entity are
     combined with the harmonic mean p-value (valid for dependent KPIs, and an entity with many KPIs gets no
     advantage). Returns (entities table, KPI table)."""
+    T, E, K, V = COLS["time"], COLS["entity"], COLS["kpi"], COLS["value"]
     rows = []
-    for (s, kpi), g in day[day["service"].map(is_candidate)].groupby(["service", "kpi"], sort=False):
-        g = g.sort_values("minute")
-        a = kpi_anomaly(g["minute"].to_numpy(), g["value"].to_numpy(float), window)
+    for (s, kpi), g in day[day[E].map(is_candidate)].groupby([E, K], sort=False):
+        g = g.sort_values(T)
+        a = kpi_anomaly(g[T].to_numpy(), g[V].to_numpy(float), window)
         if a:
             rows.append({"entity": s, "kpi": kpi, **a})
     kpis = pd.DataFrame(rows)
@@ -316,23 +391,22 @@ def detect_changes(top_per_level=3, max_levels=8):
 
 
 # ---- traces: who calls whom during the failure window ----
-TRACE_COLS = {"time": ("timestamp", "startTime"), "id": ("span_id", "id"), "parent": ("parent_id", "parent_span", "pid"),
-              "entity": ("cmdb_id",), "duration": ("duration", "elapsedTime"), "ds": ("dsName",)}
+TRACE_ROLES = ("time", "entity", "span", "parent", "duration", "callee")
 _TRACE_CACHE = {}
 
 def load_traces():
-    """Spans of the failure window (+ baseline) from every trace file of the day, read in chunks (files are ~1 GB)."""
+    """Spans of the failure window (+ baseline) from every trace file of the day, read in chunks (files are ~1 GB).
+    Columns are found with detect_roles and renamed to their role (time = minute of the day)."""
     key = (DATE, WINDOW)
     if key not in _TRACE_CACHE:
         files = glob.glob(os.path.join(DATA_DIR, "**", "telemetry", DATE.replace("-", "_"), "trace", "*.csv"), recursive=True)
         parts = []
         for f in files:
-            header = pd.read_csv(f, nrows=0).columns
-            cols = {k: next((c for c in v if c in header), None) for k, v in TRACE_COLS.items()}
+            cols = detect_roles(pd.read_csv(f, nrows=100), TRACE_ROLES)
             for c in pd.read_csv(f, usecols=[c for c in cols.values() if c], dtype=str, chunksize=2_000_000):
                 c = c.rename(columns={v: k for k, v in cols.items() if v})
-                c["minute"] = to_minute(c["time"])
-                parts.append(c[(c["minute"] >= WINDOW[0] - BASELINE_MIN) & (c["minute"] < WINDOW[1])])
+                c["time"] = to_minute(c["time"])
+                parts.append(c[(c["time"] >= WINDOW[0] - BASELINE_MIN) & (c["time"] < WINDOW[1])])
         _TRACE_CACHE.clear()
         _TRACE_CACHE[key] = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     return _TRACE_CACHE[key]
@@ -346,19 +420,22 @@ def call_graph(entities=""):
     if t.empty:
         return "This dataset has no traces for this day."
     t = t.assign(duration=pd.to_numeric(t["duration"], errors="coerce"))
-    parent = t[["id", "entity"]].rename(columns={"id": "parent", "entity": "caller"})
-    e = t.merge(parent, on="parent", how="inner").rename(columns={"entity": "callee"})[["caller", "callee", "minute", "duration"]]
-    if "ds" in t.columns:                                         # extra callee column (e.g. dsName: the database)
-        ext = t.dropna(subset=["ds"]).rename(columns={"entity": "caller", "ds": "callee"})[["caller", "callee", "minute", "duration"]]
+    edge = ["time", "duration"]
+    # a span's entity is called by the entity of its parent span
+    parent = t[["span", "entity"]].rename(columns={"span": "parent", "entity": "from"})
+    e = t.merge(parent, on="parent", how="inner").rename(columns={"entity": "to"})[["from", "to"] + edge]
+    if "callee" in t.columns:                                     # an explicit callee column (e.g. dsName: the database)
+        ext = t.dropna(subset=["callee"]).rename(columns={"entity": "from", "callee": "to"})[["from", "to"] + edge]
         e = pd.concat([e, ext], ignore_index=True)
-    e = e[e["caller"] != e["callee"]].dropna(subset=["callee"])
+    e = e[e["from"] != e["to"]].dropna(subset=["to"])
     keep = [x.strip() for x in entities.split(",") if x.strip()]
     if keep:
-        e = e[e["caller"].isin(keep) | e["callee"].isin(keep)]
+        e = e[e["from"].isin(keep) | e["to"].isin(keep)]
     if e.empty:
         return "No calls found between these entities."
-    during = e["minute"] >= WINDOW[0]
-    out = e.groupby(["caller", "callee"]).agg(calls=("minute", "size")).join(
+    e = e.rename(columns={"from": "caller", "to": "callee"})
+    during = e["time"] >= WINDOW[0]
+    out = e.groupby(["caller", "callee"]).agg(calls=("time", "size")).join(
         e[~during].groupby(["caller", "callee"])["duration"].mean().rename("avg_ms_before")).join(
         e[during].groupby(["caller", "callee"])["duration"].mean().rename("avg_ms_during"))
     return out.round(1).sort_values("calls", ascending=False).head(40).to_string()
@@ -435,10 +512,11 @@ def card():
 
 def profile(df, kpis_per_group=12):
     """Layer 3: what the loaded data contains, as entity groups with their KPIs (bounded size)."""
-    lines = [f"Time range: {df['time'].min()} to {df['time'].max()} on {DATE} "
+    T, E, K = COLS["time"], COLS["entity"], COLS["kpi"]
+    lines = [f"Time range: {df[T].min()} to {df[T].max()} on {DATE} "
              f"(the failure window starts at {WINDOW_START}; earlier minutes are the normal baseline). "
-             f"{df['service'].nunique()} entities, {df['kpi'].nunique()} KPIs."]
-    ents = df.groupby("service")["kpi"].unique()
+             f"{df[E].nunique()} entities, {df[K].nunique()} KPIs."]
+    ents = df.groupby(E)[K].unique()
     groups = {}
     for e, k in ents.items():
         g = groups.setdefault(pattern(e), {"names": [], "kpis": set(), "cand": False})
