@@ -105,11 +105,6 @@ ROLE_HINTS = {
     "entity":   ("cmdb_id", "serviceName", "service", "tc", "pod", "node", "instance"),
     "kpi":      ("kpi_name", "name", "kpi", "metric"),
     "value":    ("value",),
-    # traces
-    "span":     ("span_id", "id"),
-    "parent":   ("parent_id", "parent_span", "pid"),
-    "duration": ("duration", "elapsedTime"),
-    "callee":   ("dsName",),
 }
 COLS = {}   # role -> column name used inside the agent, taken from the data itself (e.g. Telecom: entity = cmdb_id)
 
@@ -188,19 +183,6 @@ def load_case(instruction):
 def is_candidate(entity):
     """An entity of the data that is (or contains) a candidate component, e.g. 'node-1.adservice-0'."""
     return any(c in entity for c in COMPONENTS)
-
-def list_components():
-    """The full list of candidate root cause components, the other monitored entities
-    (never the root cause) and the time range of the loaded data."""
-    T, E, K = COLS["time"], COLS["entity"], COLS["kpi"]
-    others = sorted(s for s in DF[E].unique() if not is_candidate(s))
-    return (f"Candidate root cause components: {', '.join(COMPONENTS)}.\n"
-            f"Other monitored entities (never the root cause): {', '.join(others[:40]) or 'none'}"
-            f"{' ...' if len(others) > 40 else ''}.\n"
-            f"Data loaded: {DF[T].min()} to {DF[T].max()} on {DATE} (the failure window starts at "
-            f"{WINDOW_START}; earlier minutes are the normal baseline); "
-            f"{DF[E].nunique()} entities, {DF[K].nunique()} KPIs.")
-
 
 # The coder prompt has no column names written by hand: the schema and the column rules come from DF itself.
 CODER_SYSTEM = """You write Python (pandas) code to answer a question about monitoring data.
@@ -390,58 +372,7 @@ def detect_changes(top_per_level=3, max_levels=8):
     return "\n".join(lines)
 
 
-# ---- traces: who calls whom during the failure window ----
-TRACE_ROLES = ("time", "entity", "span", "parent", "duration", "callee")
-_TRACE_CACHE = {}
-
-def load_traces():
-    """Spans of the failure window (+ baseline) from every trace file of the day, read in chunks (files are ~1 GB).
-    Columns are found with detect_roles and renamed to their role (time = minute of the day)."""
-    key = (DATE, WINDOW)
-    if key not in _TRACE_CACHE:
-        files = glob.glob(os.path.join(DATA_DIR, "**", "telemetry", DATE.replace("-", "_"), "trace", "*.csv"), recursive=True)
-        parts = []
-        for f in files:
-            cols = detect_roles(pd.read_csv(f, nrows=100), TRACE_ROLES)
-            for c in pd.read_csv(f, usecols=[c for c in cols.values() if c], dtype=str, chunksize=2_000_000):
-                c = c.rename(columns={v: k for k, v in cols.items() if v})
-                c["time"] = to_minute(c["time"])
-                parts.append(c[(c["time"] >= WINDOW[0] - BASELINE_MIN) & (c["time"] < WINDOW[1])])
-        _TRACE_CACHE.clear()
-        _TRACE_CACHE[key] = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
-    return _TRACE_CACHE[key]
-
-def call_graph(entities=""):
-    """Who calls whom, from the traces of the failure window: edges caller -> callee with the number of calls and
-    the average duration before and during the window. Give a comma-separated list of entities to keep only
-    edges that touch them (e.g. "docker_001, docker_002"). Use it to find the most downstream faulty component
-    when several components of the same level are faulty. Slow the first time (traces are large)."""
-    t = load_traces()
-    if t.empty:
-        return "This dataset has no traces for this day."
-    t = t.assign(duration=pd.to_numeric(t["duration"], errors="coerce"))
-    edge = ["time", "duration"]
-    # a span's entity is called by the entity of its parent span
-    parent = t[["span", "entity"]].rename(columns={"span": "parent", "entity": "from"})
-    e = t.merge(parent, on="parent", how="inner").rename(columns={"entity": "to"})[["from", "to"] + edge]
-    if "callee" in t.columns:                                     # an explicit callee column (e.g. dsName: the database)
-        ext = t.dropna(subset=["callee"]).rename(columns={"entity": "from", "callee": "to"})[["from", "to"] + edge]
-        e = pd.concat([e, ext], ignore_index=True)
-    e = e[e["from"] != e["to"]].dropna(subset=["to"])
-    keep = [x.strip() for x in entities.split(",") if x.strip()]
-    if keep:
-        e = e[e["from"].isin(keep) | e["to"].isin(keep)]
-    if e.empty:
-        return "No calls found between these entities."
-    e = e.rename(columns={"from": "caller", "to": "callee"})
-    during = e["time"] >= WINDOW[0]
-    out = e.groupby(["caller", "callee"]).agg(calls=("time", "size")).join(
-        e[~during].groupby(["caller", "callee"])["duration"].mean().rename("avg_ms_before")).join(
-        e[during].groupby(["caller", "callee"])["duration"].mean().rename("avg_ms_during"))
-    return out.round(1).sort_values("calls", ascending=False).head(40).to_string()
-
-TOOLS = {"list_components": list_components, "detect_changes": detect_changes, "call_graph": call_graph,
-         "query_data": query_data}
+TOOLS = {"detect_changes": detect_changes, "query_data": query_data}
 
 
 # 4. Prompt = 4 layers. Only CORE is text written by hand; it never changes.
@@ -467,14 +398,10 @@ that is monitored (a host, a container, a service, a database, ...), a KPI is on
    day) and stays there for several minutes. Anomalies can go up or down (a drop of traffic or success rate
    can mean packet loss). A single-minute spike, or a KPI that is always noisy, is not evidence.
 3. Find the root cause among the real anomalies:
-   - Level first: if faulty components are found at different levels (e.g. hosts and containers), choose the
-     level whose top entity clearly stands out from its peers AND whose abnormal KPI matches a possible reason.
-     Many entities of a level being slightly abnormal together is usually a symptom, not the cause.
-   - Then the component within that level: faults spread from a component to the components that call it,
-     so the root cause is the most downstream FAULTY component of the call chain (use call_graph), and its
-     fault starts first. It is not the component with the biggest symptom, and never a healthy component.
+   - Choose the candidate whose abnormal KPI best matches one of the possible reasons. Within one level,
+     prefer the most abnormal entity (the top of its level in detect_changes).
    - The reason is the possible reason whose meaning best matches the KPI of that fault.
-   - The time is the first minute of that fault.
+   - The time is the first minute of the most abnormal KPI of the root cause.
 4. Answer only with names from the possible lists, written exactly as shown.
 
 # Answer format
@@ -612,8 +539,8 @@ def run(question, max_steps=20):
             if not reviewed and step < max_steps - 1:
                 reviewed = True
                 messages.append({"role": "user", "content":
-                    "Before you answer: does another component have a real fault that starts earlier? "
-                    "If yes, it is the root cause. Check if needed, then give final_answer again."})
+                    "Before you answer: does the abnormal KPI of your component really match the reason, and is it "
+                    "the most abnormal entity of its level in detect_changes? Check if needed, then give final_answer again."})
                 continue
             return args
         # case name not in TOOLS -> tell the model, case name in TOOLS -> call the function and return the observation
