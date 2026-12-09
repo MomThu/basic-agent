@@ -1,3 +1,0 @@
-0 task_2 {"root cause occurrence datetime": "", "root cause component": "", "root cause reason": "network delay"} | truth: The only predicted root cause reason is CPU fault | score: 0.0
-1 task_4 {"root cause occurrence datetime": "2020-04-11 01:30:00", "root cause component": "", "root cause reason": "network delay"} | truth: The only root cause occurrence time is within 1 minutes (i.e., <=1min) of 2020-04-11 01:40:00 | The only predicted root cause reason is CPU fault | score: 0.0
-2 task_2 {"root cause occurrence datetime": "", "root cause component": "", "root cause reason": "db connection limit"} | truth: The only predicted root cause reason is db connection limit | score: 1.0
