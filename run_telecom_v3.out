@@ -1,0 +1,2 @@
+3 task_2 {'time': '02:33', 'component': 'db_011', 'reason': 'db close'} | truth: The only predicted root cause reason is CPU fault
+  429, waiting 39s
