@@ -10,6 +10,8 @@ all read from the data, so the same script is meant to run on Telecom, Bank or M
 - `record.csv`: the ground truth.
 - `telemetry/<YYYY_MM_DD>/metric/*.csv`: metrics, in long format (`cmdb_id, name, value, timestamp`) or wide format.
 
+To try the agent without the full data, use [`data_sample/`](data_sample/README.md): one day (April 11, 2020), 6 queries, about 40 MB.
+
 Scoring uses the official `OpenRCA/main/evaluate.py`. The time must be within 1 minute, and only the asked
 fields are scored. The OpenRCA repo must be cloned next to this project (`../OpenRCA`).
 

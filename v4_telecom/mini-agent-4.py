@@ -33,12 +33,12 @@ client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/opena
 MODEL = "gemini-3.5-flash-lite"         # LLM 1: the agent
 CODER_MODEL = "gemini-3.5-flash-lite"   # LLM 2: writes pandas code for query_data
 
-LOG_FILE = None   # log_<dataset>.txt, opened at the first log() call
+LOG_FILE = None   # log_<RUN_NAME>.txt, opened at the first log() call
 
 def log(text):
     global LOG_FILE
     if LOG_FILE is None:
-        LOG_FILE = open(os.path.join(HERE, f"log_{DATASET.lower()}.txt"), "a")
+        LOG_FILE = open(os.path.join(HERE, f"log_{RUN_NAME}.txt"), "a")
     LOG_FILE.write(text + "\n")
     LOG_FILE.flush()
 
@@ -65,6 +65,10 @@ def chat(model, messages):
 # 2. Dataset: everything dataset-specific is read here, so the same agent runs on any OpenRCA dataset
 DATA_DIR = os.path.join(ROOT, sys.argv[1] if len(sys.argv) > 1 else "data/Telecom")  # relative to the project root     # data/Telecom, data/Bank, data/Market
 DATASET = os.path.basename(os.path.normpath(DATA_DIR))
+# name of the log and result files: the dataset, plus the parent folder when the data is not in data/
+# (data/Telecom -> telecom, v4_telecom/data_sample/Telecom -> telecom_data_sample)
+_parent = os.path.basename(os.path.dirname(os.path.normpath(DATA_DIR)))
+RUN_NAME = DATASET.lower() + ("" if _parent == "data" else f"_{_parent}")
 OPENRCA_DIR = os.path.join(ROOT, "..", "OpenRCA")
 TZ = "Asia/Shanghai"          # OpenRCA: all systems use UTC+8
 BASELINE_MIN = 30             # minutes loaded before the failure window, as the normal baseline
@@ -571,7 +575,7 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.join(OPENRCA_DIR, "main"))
     from evaluate import evaluate
     queries = pd.read_csv(os.path.join(DATA_DIR, "query.csv"))
-    result_file = os.path.join(HERE, f"result_{DATASET.lower()}.csv")
+    result_file = os.path.join(HERE, f"result_{RUN_NAME}.csv")
     # usage: python v4_telecom/mini-agent-4.py [data_dir] [start] [end]   -> rows start..end-1 (about 12 rows fit one day of quota)
     start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     end = int(sys.argv[3]) if len(sys.argv) > 3 else min(start + 12, len(queries))

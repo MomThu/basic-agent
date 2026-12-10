@@ -37,6 +37,7 @@ basic-agent/
 ├── data/Telecom/        OpenRCA Telecom data (not in git, ~17 GB)
 ├── v0/  v2/  v3/        synthetic-data agents
 └── v4_telecom/          real-data agent
+    └── data_sample/     one day of Telecom data (6 queries, ~40 MB), to run v4 without the full data
 ```
 All scripts find their paths from their own location. Data and `.env` are read from the project root; logs and
 results are written into the version's folder.
@@ -49,7 +50,7 @@ echo "GEMINI_API_KEY=<your key>" > .env
 
 For v4, you also need:
 - the OpenRCA repo cloned next to this project (`../OpenRCA`), for its scoring function and dataset prompts;
-- the Telecom data unpacked into `data/Telecom/`.
+- the Telecom data unpacked into `data/Telecom/`, or use the sample in `v4_telecom/data_sample/`.
 
 ## Run
 ```bash
@@ -57,6 +58,7 @@ python3 v3/mini-agent-3.py > v3/result_v3.txt                     # synthetic
 python3 evaluate.py v0/result_hard_v0.txt v3/result_v3.txt         # compare two versions
 
 nohup python3 v4_telecom/mini-agent-4.py data/Telecom 15 > v4_telecom/run_telecom_15.out 2>&1 &   # Telecom rows 15-26
+python3 v4_telecom/mini-agent-4.py v4_telecom/data_sample/Telecom 0 6                              # Telecom sample, 6 queries
 ```
 The Gemini free tier allows about 12 Telecom queries per day. See [v4_telecom/README.md](v4_telecom/README.md)
 for the quota and how to resume a run.
