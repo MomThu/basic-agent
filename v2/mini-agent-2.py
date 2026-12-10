@@ -17,7 +17,9 @@ import numpy as np
 from openai import OpenAI, RateLimitError
 
 from dotenv import load_dotenv
-load_dotenv()
+HERE = os.path.dirname(os.path.abspath(__file__))     # this version's folder: log and results
+ROOT = os.path.dirname(HERE)                           # project root: data, .env
+load_dotenv(os.path.join(ROOT, ".env"))
 
 # 1. model (Gemini, OpenAI-compatible endpoint)
 client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -25,7 +27,7 @@ client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/opena
 MODEL = "gemini-3.5-flash-lite"         # LLM 1: the agent
 CODER_MODEL = "gemini-3.5-flash-lite"   # LLM 2: writes pandas code for query_data
 
-LOG_FILE = open("log_hard_v2.txt", "a")
+LOG_FILE = open(os.path.join(HERE, "log_hard_v2.txt"), "a")
 
 def log(text):
     LOG_FILE.write(text + "\n")
@@ -43,7 +45,7 @@ def chat(model, messages):
         raise
 
 # 2. Tools: plain Python functions that read the data of the current case
-DATA_DIR = "data_hard"
+DATA_DIR = os.path.join(ROOT, "data_hard")
 DF = None  # metrics of the current case, set by load_case()
 
 # load the data of the current case into the global DF variable

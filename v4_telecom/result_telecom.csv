@@ -1,0 +1,13 @@
+row_id,query_row,task_index,prediction,score
+0,3,task_2,"{""root cause occurrence datetime"": """", ""root cause component"": """", ""root cause reason"": ""CPU fault""}",1.0
+1,4,task_7,"{""root cause occurrence datetime"": ""2020-04-11 04:37:00"", ""root cause component"": ""os_003"", ""root cause reason"": ""CPU fault""}",0.33
+2,5,task_1,"{""root cause occurrence datetime"": ""2020-04-11 05:30:00"", ""root cause component"": """", ""root cause reason"": """"}",0.0
+3,6,task_4,"{""root cause occurrence datetime"": ""2020-05-22 00:07:00"", ""root cause component"": """", ""root cause reason"": ""db close""}",1.0
+4,7,task_7,"{""root cause occurrence datetime"": ""2020-05-22 00:30:00"", ""root cause component"": ""os_021"", ""root cause reason"": ""CPU fault""}",0.33
+5,8,task_5,"{""root cause occurrence datetime"": ""2020-05-22 01:30:00"", ""root cause component"": ""os_021"", ""root cause reason"": """"}",0.0
+6,9,task_1,"{""root cause occurrence datetime"": ""2020-05-22 02:04:00"", ""root cause component"": """", ""root cause reason"": """"}",0.0
+7,10,task_1,"{""root cause occurrence datetime"": ""2020-05-23 00:00:00"", ""root cause component"": """", ""root cause reason"": """"}",0.0
+8,11,task_6,"{""root cause occurrence datetime"": """", ""root cause component"": ""db_003"", ""root cause reason"": ""db connection limit""}",1.0
+9,12,task_7,"{""root cause occurrence datetime"": ""2020-05-23 01:16:00"", ""root cause component"": ""os_021"", ""root cause reason"": ""CPU fault""}",0.67
+10,13,task_1,"{""root cause occurrence datetime"": ""2020-05-23 01:30:00"", ""root cause component"": """", ""root cause reason"": """"}",0.0
+11,14,task_1,"{""root cause occurrence datetime"": ""2020-05-23 03:33:00"", ""root cause component"": """", ""root cause reason"": """"}",0.0
