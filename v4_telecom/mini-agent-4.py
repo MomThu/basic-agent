@@ -23,7 +23,9 @@ from datetime import datetime
 from openai import OpenAI, RateLimitError, InternalServerError
 
 from dotenv import load_dotenv
-load_dotenv()
+HERE = os.path.dirname(os.path.abspath(__file__))     # this version's folder: log and results
+ROOT = os.path.dirname(HERE)                           # project root: data, .env
+load_dotenv(os.path.join(ROOT, ".env"))
 
 # 1. model (Gemini, OpenAI-compatible endpoint)
 client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -36,7 +38,7 @@ LOG_FILE = None   # log_<dataset>.txt, opened at the first log() call
 def log(text):
     global LOG_FILE
     if LOG_FILE is None:
-        LOG_FILE = open(f"log_{DATASET.lower()}.txt", "a")
+        LOG_FILE = open(os.path.join(HERE, f"log_{DATASET.lower()}.txt"), "a")
     LOG_FILE.write(text + "\n")
     LOG_FILE.flush()
 
@@ -61,9 +63,9 @@ def chat(model, messages):
             time.sleep(15 * (attempt + 1))
 
 # 2. Dataset: everything dataset-specific is read here, so the same agent runs on any OpenRCA dataset
-DATA_DIR = sys.argv[1] if len(sys.argv) > 1 else "data/Telecom"     # data/Telecom, data/Bank, data/Market
+DATA_DIR = os.path.join(ROOT, sys.argv[1] if len(sys.argv) > 1 else "data/Telecom")  # relative to the project root     # data/Telecom, data/Bank, data/Market
 DATASET = os.path.basename(os.path.normpath(DATA_DIR))
-OPENRCA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "OpenRCA")
+OPENRCA_DIR = os.path.join(ROOT, "..", "OpenRCA")
 TZ = "Asia/Shanghai"          # OpenRCA: all systems use UTC+8
 BASELINE_MIN = 30             # minutes loaded before the failure window, as the normal baseline
 
@@ -569,11 +571,13 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.join(OPENRCA_DIR, "main"))
     from evaluate import evaluate
     queries = pd.read_csv(os.path.join(DATA_DIR, "query.csv"))
-    result_file = f"result_{DATASET.lower()}.csv"
-    # usage: python mini-agent-3.py [data_dir] [start] [end]   -> rows start..end-1 (about 12 rows fit one day of quota)
+    result_file = os.path.join(HERE, f"result_{DATASET.lower()}.csv")
+    # usage: python v4_telecom/mini-agent-4.py [data_dir] [start] [end]   -> rows start..end-1 (about 12 rows fit one day of quota)
     start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     end = int(sys.argv[3]) if len(sys.argv) > 3 else min(start + 12, len(queries))
-    done = set(pd.read_csv(result_file).row_id) if os.path.exists(result_file) else set()
+    # result file: row_id = 0, 1, 2 ... in the order the results were saved; query_row = the row in query.csv
+    old = pd.read_csv(result_file) if os.path.exists(result_file) else pd.DataFrame(columns=["query_row"])
+    done, next_id = set(old.query_row), len(old)
     log(f"##### RUN {datetime.now():%Y-%m-%d %H:%M} rows {start}-{end - 1} #####")
     for i in range(start, end):
         if i in done:                           # already scored: skip, so a run stopped by the daily quota can resume
@@ -585,5 +589,7 @@ if __name__ == "__main__":
         passed, failed, score = evaluate(pred, q.scoring_points)
         print(i, q.task_index, pred, "| truth:", q.scoring_points.strip().replace("\n", " | "),
               "| score:", score, flush=True)
-        pd.DataFrame([{"row_id": i, "task_index": q.task_index, "prediction": pred, "score": score}]).to_csv(
+        pd.DataFrame([{"row_id": next_id, "query_row": i, "task_index": q.task_index,
+                       "prediction": pred, "score": score}]).to_csv(
             result_file, mode="a", header=not os.path.exists(result_file), index=False)
+        next_id += 1

@@ -17,7 +17,9 @@ import numpy as np
 from openai import OpenAI, RateLimitError
 
 from dotenv import load_dotenv
-load_dotenv()       
+HERE = os.path.dirname(os.path.abspath(__file__))     # this version's folder: log and results
+ROOT = os.path.dirname(HERE)                           # project root: data, .env
+load_dotenv(os.path.join(ROOT, ".env"))       
 
 # 1. model (Ollama)
 client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -25,10 +27,10 @@ client = OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/opena
 MODEL = "gemini-3.5-flash-lite"
 
 # 2. Tools: plain Python functions that read the data of the current case
-DATA_DIR = "data_hard"
+DATA_DIR = os.path.join(ROOT, "data_hard")
 DF = None  # metrics of the current case, set by load_case()
 
-LOG_FILE = open("log_hard_v0.txt", "a")
+LOG_FILE = open(os.path.join(HERE, "log_hard_v0.txt"), "a")
 
 def log(text):
     LOG_FILE.write(text + "\n")
@@ -124,7 +126,7 @@ def run(question, max_steps=15):
 
 if __name__ == "__main__":
     # load_case("case_01")
-    truth = json.load(open("data_hard/truth.json"))
+    truth = json.load(open(os.path.join(DATA_DIR, "truth.json")))
     for case_id in sorted(truth)[14:]:
         log(f"=== {case_id} ===")
         load_case(case_id)

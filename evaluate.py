@@ -5,7 +5,7 @@ Lines that are not results (e.g. a printed 429 error) are ignored.
 Only cases that BOTH files answered without error are compared; the others are skipped.
 
 Run:
-    python evaluate.py                                   # result_hard_v0.txt vs result_v2.txt on data_hard
+    python evaluate.py                                   # v0/result_hard_v0.txt vs v2/result_v2.txt on data_hard
     python evaluate.py A.txt B.txt --truth data/truth.json --tol 5
 """
 
@@ -58,8 +58,8 @@ def short(answer):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("a", nargs="?", default="result_hard_v0.txt")
-    p.add_argument("b", nargs="?", default="result_v2.txt")
+    p.add_argument("a", nargs="?", default="v0/result_hard_v0.txt")
+    p.add_argument("b", nargs="?", default="v2/result_v2.txt")
     p.add_argument("--truth", default="data_hard/truth.json")
     p.add_argument("--tol", type=int, default=5, help="time tolerance in minutes")
     args = p.parse_args()
