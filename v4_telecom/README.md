@@ -68,13 +68,14 @@ about 12 queries fit in one day. On a per-minute 429 the script waits and retrie
 | `run_telecom_*.out` | console output: prediction, truth and score per query |
 
 ## Results so far (12 queries)
-Score: **4.33/12**.
+Each query asks for only some fields, so each field is counted over the queries that ask for it.
 
-Accuracy per field:
-- reason: 5/6
-- component: 2/5
-- time: 2/9
+| component | reason | time ≤1 min | time ≤5 min | all asked fields correct (≤1 min) |
+|---|---|---|---|---|
+| 2/5 | 5/6 | 2/10 | 5/10 | **3/12** |
 
-Main weakness: in 5 of the 7 wrong times, the agent answered the start of the query window. This suggests it
+The official OpenRCA score, which gives partial credit for each correct field, is 4.33/12.
+
+Main weakness: in 5 of the 8 wrong times, the agent answered the start of the query window. This suggests it
 falls back to the window start when it cannot find the fault onset. Choosing the right level (os / docker / db)
 is the other weak point.

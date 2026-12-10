@@ -14,10 +14,11 @@ results and a README.
 | [v0](v0/README.md) | single agent, tools return raw metrics | synthetic easy / hard | 15/15 / **8/15** |
 | [v2](v2/README.md) | + coder LLM: `query_data` writes pandas code | synthetic hard | **3/11** (2 cases unanswered) |
 | [v3](v3/README.md) | + fixed `detect_changes` tool (best mean split) | synthetic hard | **10/15** |
-| [v4_telecom](v4_telecom/README.md) | real data, dynamic 4-layer prompt, non-parametric detector | OpenRCA Telecom | **4.33/12** |
+| [v4_telecom](v4_telecom/README.md) | real data, dynamic 4-layer prompt, non-parametric detector | OpenRCA Telecom | **3/12** (partial 4.33/12) |
 
-The synthetic scores count component, reason and time within 1 minute. The Telecom score uses the official
-OpenRCA scoring and counts only the fields each query asks for, with partial credit.
+A case counts as correct when every asked field is correct (time within 1 minute). The synthetic cases ask for
+all three fields. Telecom queries ask for only some of them. The partial score in brackets is the official
+OpenRCA score, which gives credit for each correct field.
 
 What each step taught:
 - **v0 → v2:** letting an LLM write the analysis code made results less stable, not better.
