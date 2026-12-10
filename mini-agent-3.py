@@ -570,7 +570,14 @@ if __name__ == "__main__":
     from evaluate import evaluate
     queries = pd.read_csv(os.path.join(DATA_DIR, "query.csv"))
     result_file = f"result_{DATASET.lower()}.csv"
-    for i in range(0, 3):                       # e.g. range(3, len(queries)) to continue from row 3
+    # usage: python mini-agent-3.py [data_dir] [start] [end]   -> rows start..end-1 (about 12 rows fit one day of quota)
+    start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+    end = int(sys.argv[3]) if len(sys.argv) > 3 else min(start + 12, len(queries))
+    done = set(pd.read_csv(result_file).row_id) if os.path.exists(result_file) else set()
+    log(f"##### RUN {datetime.now():%Y-%m-%d %H:%M} rows {start}-{end - 1} #####")
+    for i in range(start, end):
+        if i in done:                           # already scored: skip, so a run stopped by the daily quota can resume
+            continue
         q = queries.loc[i]
         log(f"=== row {i} {q.task_index} ===")
         load_case(q.instruction)
